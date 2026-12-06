@@ -12,18 +12,19 @@
   <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; margin: 0; padding: 0; }
     html, body { width: 100vw; height: 100vh; overflow: hidden; background: #000000; color: #f4f4f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; touch-action: none; }
-    #stage-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000000; z-index: 1; }
+    #stage-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000000; z-index: 1; touch-action: none; }
     #handles-layer { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
     .handle { position: fixed; width: 34px; height: 34px; margin-left: -17px; margin-top: -17px; border-radius: 50%; border: 2px solid #ffffff; background: rgba(220, 38, 38, 0.82); box-shadow: 0 0 10px rgba(0, 0, 0, 0.9); pointer-events: auto; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; touch-action: none; }
     .handle.active-zone { background: rgba(16, 185, 129, 0.9); border-color: #fef08a; }
     .handle.selected-pt { transform: scale(1.22); border-color: #fde047; box-shadow: 0 0 14px #fde047; }
-    #toolbar { position: fixed; bottom: env(safe-area-inset-bottom, 10px); left: 10px; right: 10px; z-index: 50; background: rgba(16, 16, 20, 0.94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; }
+    #toolbar { position: fixed; bottom: env(safe-area-inset-bottom, 10px); left: 10px; right: 10px; z-index: 50; background: rgba(16, 16, 20, 0.94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; max-height: 42vh; overflow-y: auto; }
     .btn-group { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-    button, select, label.btn, input[type="text"] { background: #27272f; color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; }
+    button, select, label.btn, input[type="text"] { background: #27272f; color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; padding: 6px 9px; font-size: 12px; font-weight: 600; }
     button, label.btn { cursor: pointer; }
     button:active, label.btn:active { opacity: 0.75; }
     button.primary { background: #b91c1c; border-color: #f87171; }
     button.accent { background: #1d4ed8; border-color: #60a5fa; }
+    button.active-toggle { background: #0f766e; border-color: #2dd4bf; }
     button.show-btn { background: #15803d; border-color: #4ade80; }
     #exit-show-btn { position: fixed; top: 14px; right: 14px; z-index: 60; width: 38px; height: 38px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.15); color: rgba(255, 255, 255, 0.5); font-size: 16px; display: none; align-items: center; justify-content: center; }
     body.show-mode #toolbar, body.show-mode #handles-layer, body.show-mode #pixabay-modal { display: none !important; }
@@ -66,7 +67,7 @@
     <div class="btn-group">
       <select id="zone-select"></select>
       <button id="add-zone-btn">+ Shape</button>
-      <button id="del-zone-btn">Del Shape</button>
+      <button id="del-zone-btn">Del</button>
       <button id="add-pt-btn">+ Side</button>
       <button id="del-pt-btn">- Side</button>
       <button id="reset-shape-btn">Reset</button>
@@ -82,9 +83,13 @@
       </select>
       <button id="open-pixabay-btn" class="accent">Pixabay</button>
       <label class="btn primary">Video / CAD <input type="file" id="media-upload" accept="video/*,image/*" /></label>
-      <button id="auto-shape-btn">Auto Shapes</button>
+      <button id="grid-toggle-btn" class="active-toggle">Grid: ON</button>
+      <button id="auto-shape-btn">Auto</button>
     </div>
     <div class="btn-group">
+      <button id="zoom-out-btn">Zoom -</button>
+      <button id="zoom-reset-btn">100%</button>
+      <button id="zoom-in-btn">Zoom +</button>
       <button id="nudge-left">◀</button>
       <button id="nudge-up">▲</button>
       <button id="nudge-down">▼</button>
@@ -106,19 +111,56 @@
     const pixabayQueryInput = document.getElementById('pixabay-query-input');
     const pixabayResults = document.getElementById('pixabay-results');
     const pixabayStatus = document.getElementById('pixabay-status');
+    const zoomResetBtn = document.getElementById('zoom-reset-btn');
+    const gridToggleBtn = document.getElementById('grid-toggle-btn');
     pixabayKeyInput.value = localStorage.getItem(PIXABAY_KEY_STORAGE) || '';
+
     let zones = [];
     let activeZoneIdx = 0;
     let selectedPtIdx = 0;
     let isShowMode = false;
     let autoShapesActive = false;
+    let showGrid = true;
+
+    // Workspace camera (for precision editing in portrait or landscape)
+    let viewScale = 1;
+    let viewOffsetX = 0;
+    let viewOffsetY = 0;
+
     const flakes = Array.from({ length: 160 }, () => ({ x: Math.random(), y: Math.random(), r: 1.2 + Math.random() * 4.2, s: 0.002 + Math.random() * 0.006, d: Math.random() * Math.PI * 2, glow: Math.random() > 0.72 }));
+
+    function worldToScreen(wx, wy) {
+      return { x: wx * viewScale + viewOffsetX, y: wy * viewScale + viewOffsetY };
+    }
+
+    function screenToWorld(sx, sy) {
+      return { x: (sx - viewOffsetX) / viewScale, y: (sy - viewOffsetY) / viewScale };
+    }
+
+    function setZoom(nextScale, pivotX = window.innerWidth / 2, pivotY = window.innerHeight / 2) {
+      const clamped = Math.max(0.4, Math.min(4.0, nextScale));
+      const worldPivot = screenToWorld(pivotX, pivotY);
+      viewScale = clamped;
+      viewOffsetX = pivotX - worldPivot.x * viewScale;
+      viewOffsetY = pivotY - worldPivot.y * viewScale;
+      zoomResetBtn.textContent = `${Math.round(viewScale * 100)}%`;
+      rebuildHandles();
+    }
+
+    function resetView() {
+      viewScale = 1;
+      viewOffsetX = 0;
+      viewOffsetY = 0;
+      zoomResetBtn.textContent = '100%';
+      rebuildHandles();
+    }
+
     function resizeCanvas() {
       canvas.width = window.innerWidth * window.devicePixelRatio;
       canvas.height = window.innerHeight * window.devicePixelRatio;
-      ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
       rebuildHandles();
     }
+
     function createRegularPolygon(cx, cy, radius, sides) {
       const pts = [];
       for (let i = 0; i < sides; i++) {
@@ -127,10 +169,12 @@
       }
       return pts;
     }
+
     function saveZones() {
       const data = zones.map(z => ({ name: z.name, points: z.points, skin: z.skin === 'media' ? 'snow' : z.skin }));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     }
+
     function loadZones() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
@@ -143,11 +187,51 @@
       } catch (e) {}
       return [{ name: 'Shape 1', points: createRegularPolygon(window.innerWidth / 2, window.innerHeight / 2, 160, 4), skin: 'snow', videoEl: null, imgEl: null }];
     }
+
     function getBounds(pts) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const p of pts) { if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y; if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y; }
       return { x: minX, y: minY, w: Math.max(10, maxX - minX), h: Math.max(10, maxY - minY) };
     }
+
+    function drawMappingGrid() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const minor = 25;
+      const major = 100;
+
+      // Stage border so you see exact projection bounds when zoomed out
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 1.5 / viewScale;
+      ctx.strokeRect(0, 0, w, h);
+
+      // Minor 25px grid
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.lineWidth = 1 / viewScale;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += minor) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+      for (let y = 0; y <= h; y += minor) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+      ctx.stroke();
+
+      // Major 100px grid
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.lineWidth = 1.2 / viewScale;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += major) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+      for (let y = 0; y <= h; y += major) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+      ctx.stroke();
+
+      // Center crosshairs
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
+      ctx.lineWidth = 1.5 / viewScale;
+      ctx.beginPath();
+      ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
+      ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     function drawSkin(zone, bounds, t) {
       const { x, y, w, h } = bounds;
       if (zone.skin === 'media') {
@@ -212,9 +296,19 @@
         }
       }
     }
+
     function renderLoop(now) {
       const t = now * 0.001;
-      ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+      const dpr = window.devicePixelRatio;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+
+      if (!isShowMode) {
+        ctx.setTransform(dpr * viewScale, 0, 0, dpr * viewScale, dpr * viewOffsetX, dpr * viewOffsetY);
+        if (showGrid) drawMappingGrid();
+      }
+
       if (autoShapesActive) {
         const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
         for (let i = 0; i < 5; i++) {
@@ -225,22 +319,27 @@
           ctx.beginPath(); pts.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)); ctx.closePath(); ctx.stroke(); ctx.restore();
         }
       }
+
       zones.forEach((zone, zIdx) => {
         if (!zone.points || zone.points.length < 3) return;
         const bounds = getBounds(zone.points);
         ctx.save(); ctx.beginPath();
         zone.points.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
         ctx.closePath(); ctx.clip(); drawSkin(zone, bounds, t); ctx.restore();
+
         if (!isShowMode) {
           ctx.save();
           ctx.strokeStyle = zIdx === activeZoneIdx ? '#4ade80' : 'rgba(255,255,255,0.45)';
-          ctx.lineWidth = zIdx === activeZoneIdx ? 2.5 : 1.5; ctx.setLineDash([6, 4]);
+          ctx.lineWidth = (zIdx === activeZoneIdx ? 2.5 : 1.5) / viewScale;
+          ctx.setLineDash([6 / viewScale, 4 / viewScale]);
           ctx.beginPath(); zone.points.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
           ctx.closePath(); ctx.stroke(); ctx.restore();
         }
       });
+
       requestAnimationFrame(renderLoop);
     }
+
     function rebuildHandles() {
       handlesLayer.innerHTML = ''; zoneSelect.innerHTML = '';
       zones.forEach((zone, zIdx) => {
@@ -253,15 +352,19 @@
           h.className = 'handle';
           if (zIdx === activeZoneIdx) h.classList.add('active-zone');
           if (zIdx === activeZoneIdx && pIdx === selectedPtIdx) h.classList.add('selected-pt');
-          h.style.left = `${pt.x}px`; h.style.top = `${pt.y}px`; h.textContent = pIdx + 1;
+          const sp = worldToScreen(pt.x, pt.y);
+          h.style.left = `${sp.x}px`; h.style.top = `${sp.y}px`; h.textContent = pIdx + 1;
           h.addEventListener('pointerdown', (e) => {
-            e.preventDefault(); activeZoneIdx = zIdx; selectedPtIdx = pIdx; rebuildHandles();
+            e.preventDefault(); e.stopPropagation();
+            activeZoneIdx = zIdx; selectedPtIdx = pIdx; rebuildHandles();
             const move = (ev) => {
               const clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
               const clientY = ev.touches ? ev.touches[0].clientY : ev.clientY;
-              pt.x = Math.max(0, Math.min(window.innerWidth, clientX));
-              pt.y = Math.max(0, Math.min(window.innerHeight, clientY));
-              h.style.left = `${pt.x}px`; h.style.top = `${pt.y}px`;
+              const wp = screenToWorld(clientX, clientY);
+              pt.x = Math.max(0, Math.min(window.innerWidth, Math.round(wp.x)));
+              pt.y = Math.max(0, Math.min(window.innerHeight, Math.round(wp.y)));
+              const updatedSp = worldToScreen(pt.x, pt.y);
+              h.style.left = `${updatedSp.x}px`; h.style.top = `${updatedSp.y}px`;
             };
             const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); saveZones(); };
             window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
@@ -272,6 +375,59 @@
       const active = zones[activeZoneIdx];
       if (active) skinSelect.value = active.skin;
     }
+
+    // Two-finger pinch-to-zoom & drag-to-pan on empty canvas
+    let activePointers = new Map();
+    let lastPinchDist = null;
+    let lastPanCenter = null;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (isShowMode) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 1) {
+        lastPanCenter = { x: e.clientX, y: e.clientY };
+      } else if (activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        lastPanCenter = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (isShowMode || !activePointers.has(e.pointerId)) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pts = Array.from(activePointers.values());
+      if (pts.length === 2) {
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const center = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        if (lastPinchDist && lastPanCenter) {
+          viewOffsetX += center.x - lastPanCenter.x;
+          viewOffsetY += center.y - lastPanCenter.y;
+          setZoom(viewScale * (dist / lastPinchDist), center.x, center.y);
+        }
+        lastPinchDist = dist;
+        lastPanCenter = center;
+      } else if (pts.length === 1 && viewScale !== 1 && lastPanCenter) {
+        viewOffsetX += pts[0].x - lastPanCenter.x;
+        viewOffsetY += pts[0].y - lastPanCenter.y;
+        lastPanCenter = { x: pts[0].x, y: pts[0].y };
+        rebuildHandles();
+      }
+    });
+
+    function clearPointer(e) {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) lastPinchDist = null;
+      if (activePointers.size === 1) {
+        const pt = Array.from(activePointers.values())[0];
+        lastPanCenter = { x: pt.x, y: pt.y };
+      } else if (activePointers.size === 0) {
+        lastPanCenter = null;
+      }
+    }
+    canvas.addEventListener('pointerup', clearPointer);
+    canvas.addEventListener('pointercancel', clearPointer);
+
     function loadMediaIntoActiveZone(url, isImage = false) {
       const z = zones[activeZoneIdx];
       if (!z) return;
@@ -279,6 +435,7 @@
       else { const v = document.createElement('video'); v.src = url; v.crossOrigin = 'anonymous'; v.playsInline = true; v.muted = true; v.loop = true; v.play().catch(() => {}); z.videoEl = v; z.imgEl = null; }
       z.skin = 'media'; rebuildHandles();
     }
+
     async function searchPixabay() {
       const apiKey = pixabayKeyInput.value.trim();
       const query = pixabayQueryInput.value.trim() || 'christmas';
@@ -307,6 +464,7 @@
         });
       } catch (err) { pixabayStatus.textContent = `Pixabay error: ${err.message}`; }
     }
+
     zones = loadZones(); resizeCanvas(); requestAnimationFrame(renderLoop);
     zoneSelect.addEventListener('change', (e) => { activeZoneIdx = Number(e.target.value); selectedPtIdx = 0; rebuildHandles(); });
     document.getElementById('add-zone-btn').addEventListener('click', () => {
@@ -338,9 +496,17 @@
       const file = e.target.files[0]; if (!file) return;
       loadMediaIntoActiveZone(URL.createObjectURL(file), file.type.startsWith('image/')); e.target.value = '';
     });
-    document.getElementById('auto-shape-btn').addEventListener('click', (e) => {
-      autoShapesActive = !autoShapesActive; e.target.textContent = autoShapesActive ? 'Auto Shapes: ON' : 'Auto Shapes';
+    gridToggleBtn.addEventListener('click', () => {
+      showGrid = !showGrid;
+      gridToggleBtn.textContent = showGrid ? 'Grid: ON' : 'Grid: OFF';
+      gridToggleBtn.classList.toggle('active-toggle', showGrid);
     });
+    document.getElementById('auto-shape-btn').addEventListener('click', (e) => {
+      autoShapesActive = !autoShapesActive; e.target.textContent = autoShapesActive ? 'Auto: ON' : 'Auto';
+    });
+    document.getElementById('zoom-in-btn').addEventListener('click', () => setZoom(viewScale + 0.25));
+    document.getElementById('zoom-out-btn').addEventListener('click', () => setZoom(viewScale - 0.25));
+    zoomResetBtn.addEventListener('click', resetView);
     document.getElementById('open-pixabay-btn').addEventListener('click', () => {
       pixabayModal.classList.add('open');
       if (pixabayKeyInput.value.trim() && !pixabayResults.children.length) searchPixabay();
@@ -351,15 +517,15 @@
       const z = zones[activeZoneIdx]; if (!z || !z.points[selectedPtIdx]) return;
       z.points[selectedPtIdx].x += dx; z.points[selectedPtIdx].y += dy; rebuildHandles(); saveZones();
     }
-    document.getElementById('nudge-left').addEventListener('click', () => nudge(-2, 0));
-    document.getElementById('nudge-right').addEventListener('click', () => nudge(2, 0));
-    document.getElementById('nudge-up').addEventListener('click', () => nudge(0, -2));
-    document.getElementById('nudge-down').addEventListener('click', () => nudge(0, 2));
+    document.getElementById('nudge-left').addEventListener('click', () => nudge(-1, 0));
+    document.getElementById('nudge-right').addEventListener('click', () => nudge(1, 0));
+    document.getElementById('nudge-up').addEventListener('click', () => nudge(0, -1));
+    document.getElementById('nudge-down').addEventListener('click', () => nudge(0, 1));
     document.getElementById('show-mode-btn').addEventListener('click', async () => {
       isShowMode = true; pixabayModal.classList.remove('open'); document.body.classList.add('show-mode');
       try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) {}
     });
-    document.getElementById('exit-show-btn').addEventListener('click', () => { isShowMode = false; document.body.classList.remove('show-mode'); });
+    document.getElementById('exit-show-btn').addEventListener('click', () => { isShowMode = false; document.body.classList.remove('show-mode'); rebuildHandles(); });
     window.addEventListener('resize', resizeCanvas);
   </script>
 </body>
