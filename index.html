@@ -65,6 +65,7 @@
       <button id="del-zone-btn">Del Shape</button>
       <button id="add-pt-btn">+ Side</button>
       <button id="del-pt-btn">- Side</button>
+      <button id="reset-shape-btn">Reset</button>
     </div>
     <div class="btn-group">
       <select id="skin-select">
@@ -301,6 +302,12 @@
     document.getElementById('del-pt-btn').addEventListener('click', () => {
       const z = zones[activeZoneIdx]; if (!z || z.points.length <= 3) return;
       z.points.splice(selectedPtIdx, 1); selectedPtIdx = Math.max(0, selectedPtIdx - 1); rebuildHandles(); saveZones();
+    });
+    document.getElementById('reset-shape-btn').addEventListener('click', () => {
+      const z = zones[activeZoneIdx]; if (!z) return;
+      const sides = Math.max(3, z.points.length || 4);
+      z.points = createRegularPolygon(window.innerWidth / 2, window.innerHeight / 2, 130, sides);
+      selectedPtIdx = 0; rebuildHandles(); saveZones();
     });
     skinSelect.addEventListener('change', (e) => { const z = zones[activeZoneIdx]; if (!z) return; z.skin = e.target.value; rebuildHandles(); saveZones(); });
     document.getElementById('media-upload').addEventListener('change', (e) => {
